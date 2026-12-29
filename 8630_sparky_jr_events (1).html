@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>8630 Sparky Jr. events</title>
+<style>
+:root{color-scheme:light;--bg:#fff;--ink:#14213d;--mute:#5b6478;--line:#d8dce5;--band:#ffc233;--head:#eef0f5}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#10192e;--ink:#eef0f5;--mute:#a7afc2;--line:#2c3854;--head:#1a2540}}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Trebuchet MS",Verdana,sans-serif}
+header{background:var(--band);color:#14213d;padding:20px max(16px,4vw)}
+h1{margin:0;font-size:2.2rem;line-height:1.1}
+main{padding:16px max(16px,4vw)}
+h2{margin:28px 0 8px;font-size:1.2rem}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{border-bottom:1px solid var(--line);padding:7px 10px;text-align:left;white-space:nowrap}
+th{background:var(--head)}
+p.note{color:var(--mute);margin:6px 0}
+button,select{font:inherit;padding:5px 12px;margin-right:8px}
+</style></head><body>
+<header><h1>8630 Sparky Jr.</h1><div id="who">Events from FTCScout</div></header>
+<main>
+<label>Season <select id="season"><option value="2026">2026–27</option></select></label>
+<button id="go">Refresh</button>
+<p class="note" id="status" role="status"></p>
+<h2>All teams at Martinsville Qualifier I</h2>
+<p class="note" id="oprStatus" role="status"></p>
+<button id="dl">Download CSV</button>
+<div id="teams"></div>
+<div id="out"></div>
+</main>
+<script>
+const NUM=8630, $=id=>document.getElementById(id);
+const QUERY=`query($n:Int!,$s:Int!){teamByNumber(number:$n){name schoolName location{city state}
+events(season:$s){eventCode
+ stats{...on TeamEventStats2026{rank wins losses ties avg{totalPoints autoPoints dcPoints} opr{totalPointsNp}}}
+ awards{type placement}
+ event{name start end location{venue city state}}
+ matches{matchId alliance match{description hasBeenPlayed
+  scores{...on MatchScores2026{red{totalPoints} blue{totalPoints}}}
+  teams{teamNumber alliance team{name}}}}}}}`;
+const esc=v=>String(v??'–').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const num=v=>v==null?null:(+v).toFixed(1);
+const table=(head,rows)=>`<div class="scroll"><table><thead><tr>${head.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map(c=>`<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+const day=d=>String(d).slice(0,10);
+
+function render(team){
+  $('who').textContent=[team.schoolName,team.location.city,team.location.state].filter(Boolean).join(', ');
+  const list=[...team.events].sort((a,b)=>day(a.event.start).localeCompare(day(b.event.start)));
+  if(!list.length){$('out').innerHTML='<p>FTCScout lists no events for this season yet.</p>';return}
+  const today=new Date().toLocaleDateString('en-CA');
+  let html='<h2>All events</h2>'+table(['Date','Event','Location','Status','Rank','W-L-T','Avg score','Avg auto','Avg teleop','OPR','Awards'],
+    list.map(t=>{const e=t.event,s=t.stats||{},a=s.avg||{};return[
+      day(e.start),e.name,[e.location.venue,e.location.city,e.location.state].filter(Boolean).join(', '),
+      day(e.start)>today?'Upcoming':day(e.end)<today?'Finished':'Today',
+      s.rank,s.wins==null?null:fmt(s),num(a.totalPoints),num(a.autoPoints),num(a.dcPoints),num(s.opr?.totalPointsNp),
+      t.awards.map(w=>`${w.type} ${w.placement}`).join(', ')||null]}));
+  for(const t of list){
+    if(!t.matches.length)continue;
+    const rows=[...t.matches].sort((a,b)=>a.matchId-b.matchId).map(p=>{
+      const m=p.match, names=side=>m.teams.filter(x=>(x.alliance===p.alliance)===side&&x.teamNumber!==NUM).map(x=>`${x.teamNumber} ${x.team.name}`).join(', ');
+      const red=m.scores?.red.totalPoints, blue=m.scores?.blue.totalPoints;
+      const us=p.alliance==='Red'?red:blue, them=p.alliance==='Red'?blue:red;
+      return[m.description,p.alliance,names(true),names(false),us==null?null:`${us}-${them}`,us==null?null:us>them?'Win':us<them?'Loss':'Tie']});
+    html+=`<h2>${esc(t.event.name)}</h2>`+table(['Match','Alliance','Partner','Opponents','Score','Result'],rows);
+  }
+  $('out').innerHTML=html;
+}
+
+async function load(){
+  $('status').textContent='Loading from FTCScout…';
+  try{
+    const r=await fetch('https://api.ftcscout.org/graphql',{method:'POST',headers:{'content-type':'application/json'},
+      body:JSON.stringify({query:QUERY,variables:{n:NUM,s:+$('season').value}})});
+    const j=await r.json();
+    if(j.errors)throw new Error(j.errors[0].message);
+    if(!j.data.teamByNumber)throw new Error('Team not found');
+    render(j.data.teamByNumber);
+    $('status').textContent='Updated '+new Date().toLocaleTimeString();
+  }catch(e){$('status').textContent='Could not load events: '+e.message+'. Check your connection, then press Refresh.'}
+}
+const CSV_HEAD=["team_name", "team", "autoPointsTot", "autoPointsAvg", "dcPointsTot", "dcPointsAvg", "dcPointsMin", "dcPointsMax", "totalPointsTot", "totalPointsAvg", "totalPointsMin", "totalPointsMax", "eventRank", "eventRecord"];
+const CSV_ROWS=[["47 Beavers", "13100", "145", "29", "410", "82", "45", "98", "555", "111", "68", "131", "2", "0.9"], ["Sparky Jr.", "8630", "136", "27.2", "348", "69.6", "58", "90", "484", "96.8", "89", "121", "1", "1"], ["Howard Dynamics", "23840", "116", "23.2", "288", "57.6", "41", "74", "404", "80.8", "49", "105", "1", "1"], ["YogicTransformers", "16605", "159", "31.8", "322", "64.4", "51", "90", "481", "96.2", "79", "121", "2", "1"], ["ByteForce", "27075", "96", "19.2", "267", "53.4", "35", "75", "363", "72.6", "58", "88", "6", "0.8"], ["Circuit Breakers", "13353", "83", "16.6", "343", "68.6", "34", "133", "426", "85.2", "42", "161", "5", "0.8"], ["Wild Wires", "31711", "82", "16.4", "147", "29.4", "21", "35", "229", "45.8", "37", "57", "14", "0.6"], ["Momentum Robotics", "35773", "106", "21.2", "187", "37.4", "32", "50", "293", "58.6", "41", "76", "25", "0.4"], ["(LDN-05) Capital Bots", "14575", "137", "27.4", "142", "28.4", "20", "45", "279", "55.8", "31", "88", "11", "0.6"], ["FROGs", "27475", "104", "20.8", "212", "42.4", "32", "59", "316", "63.2", "41", "85", "22", "0.4"], ["ITKAN-404", "27377", "62", "12.4", "173", "34.6", "12", "48", "235", "47", "39", "57", "36", "0"], ["Robotic Rampage", "8094", "79", "15.8", "188", "37.6", "32", "43", "287", "57.4", "43", "73", "5", "0.8"], ["Roaring Robotics", "20241", "72", "14.4", "143", "28.6", "18", "41", "215", "43", "34", "57", "3", "0.8"], ["Wave Riding Robots", "25189", "69", "13.8", "189", "37.8", "31", "44", "278", "55.6", "47", "73", "19", "0.4"], ["S.T.A.T.I.C.", "18996", "68", "13.6", "184", "36.8", "23", "61", "252", "50.4", "31", "86", "13", "0.6"], ["Powhatan SPEAR", "13804", "74", "14.8", "175", "35", "12", "44", "249", "49.8", "23", "78", "33", "0"], ["Edge Robotics", "36908", "127", "25.4", "143", "28.6", "16", "45", "270", "54", "27", "81", "29", "0.2"], ["Great Dismal Robotics", "31251", "71", "14.2", "170", "34", "23", "51", "241", "48.2", "30", "67", "27", "0.2"], ["Odyssey Robotics", "27255", "106", "21.2", "150", "30", "10", "70", "276", "55.2", "38", "98", "9", "0.8"], ["Fiery Phoenix", "23669", "118", "23.6", "171", "34.2", "19", "70", "289", "57.8", "27", "126", "21", "0.4"], ["Powhatan ARROWS", "16720", "120", "24", "106", "21.2", "10", "31", "246", "49.2", "24", "86", "14", "0.6"], ["The Atomic Bots", "25653", "39", "7.8", "120", "24", "13", "39", "164", "32.8", "16", "50", "32", "0.2"], ["Robotechs", "25611", "92", "18.4", "140", "28", "14", "41", "252", "50.4", "27", "78", "27", "0.2"], ["Duck Robotics", "24219", "89", "17.8", "127", "25.4", "11", "38", "216", "43.2", "27", "54", "34", "0"], ["Da Bananas", "22682", "61", "12.2", "92", "18.4", "13", "26", "153", "30.6", "16", "49", "26", "0.4"], ["Knightrix", "9073", "46", "9.2", "99", "19.8", "0", "38", "145", "29", "0", "48", "33", "0.2"], ["Red Beard Pandas", "4924", "", "", "", "", "", "", "", "", "", "", "", ""], ["PC Rocket Robotics", "14597", "", "", "", "", "", "", "", "", "", "", "", ""], ["Bland County Sci-Tec CyberBears", "17548", "", "", "", "", "", "", "", "", "", "", "", ""], ["Data Demons Robotics", "20675", "", "", "", "", "", "", "", "", "", "", "", ""], ["FloCo BuffBots", "20714", "", "", "", "", "", "", "", "", "", "", "", ""], ["Shockwave Robotics", "21358", "", "", "", "", "", "", "", "", "", "", "", ""], ["Cyber Eagles", "27662", "", "", "", "", "", "", "", "", "", "", "", ""], ["Cyber Raiders", "30460", "", "", "", "", "", "", "", "", "", "", "", ""]];
+let opr={}, wlt={};
+const RANK=CSV_HEAD.indexOf('eventRank'), REC=CSV_HEAD.indexOf('eventRecord');
+const fmt=s=>`${s.wins}W-${s.losses}L-${s.ties}T`;
+function latest(events){
+  return (events||[]).filter(e=>e.stats&&e.stats.wins!=null).sort((a,b)=>day(a.event.start).localeCompare(day(b.event.start))).pop();
+}
+const allRows=()=>CSV_ROWS.map(r=>{const o=opr[r[1]]||{};const c=[...r],e=wlt[r[1]];c[REC]=e?fmt(e.stats):'';if(e)c[RANK]=e.stats.rank;return[...c,e?.event.name??'',num(o.tot?.value)??'',num(o.auto?.value)??'',num(o.dc?.value)??'']});
+const HEAD=[...CSV_HEAD.map((x,i)=>i===REC?'eventRecord':x),'recordFromEvent','bestOPR','bestAutoOPR','bestTeleopOPR'];
+function drawTeams(){$('teams').innerHTML=table(HEAD,allRows().map(r=>r.map(c=>c===''?null:c)))}
+async function loadOpr(){
+  $('oprStatus').textContent='Loading OPR…';
+  try{
+    const q='{'+CSV_ROWS.map(r=>`t${r[1]}:teamByNumber(number:${r[1]}){quickStats(season:2026){tot{value}auto{value}dc{value}}events(season:2026){event{name start}stats{...on TeamEventStats2026{rank wins losses ties}}}}`).join(' ')+'}';
+    const res=await fetch('https://api.ftcscout.org/graphql',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({query:q})});
+    const j=await res.json();
+    if(!j.data)throw new Error(j.errors?.[0]?.message||'No data returned');
+    for(const r of CSV_ROWS){const t=j.data['t'+r[1]];opr[r[1]]=t?.quickStats;wlt[r[1]]=latest(t?.events)}
+    $('oprStatus').textContent=j.errors?'Some teams’ OPR could not be loaded.':'OPR is each team’s best this season. A dash means no data.';
+  }catch(e){$('oprStatus').textContent='Could not load OPR: '+e.message+'. Your spreadsheet stats are still shown.'}
+  drawTeams();
+}
+$('dl').onclick=()=>{
+  const text=[HEAD,...allRows()].map(r=>r.map(c=>`"${String(c).replace(/"/g,'""')}"`).join(',')).join('\r\n');
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+text],{type:'text/csv'}));a.download='martinsville_with_opr.csv';a.click();
+};
+$('go').onclick=()=>{load();loadOpr()};
+drawTeams(); load(); loadOpr(); setInterval(()=>{load();loadOpr()},300000);
+</script></body></html>
